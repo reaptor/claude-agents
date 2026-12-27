@@ -94,6 +94,34 @@ jobs:
           ref: ${{ github.event.repository.default_branch }}
           fetch-depth: 0
 
+      # Without this, Claude's pushes are made with the workflow's token, as github-actions[bot],
+      # and GitHub then holds the pull request's workflows until someone approves them. The action
+      # replaces checkout's token with the Claude app's, but only looks for it in include.path,
+      # while checkout puts it in includeIf (anthropics/claude-code-action#1721). Remove this step
+      # when the action's v1 has anthropics/claude-code-action#2171.
+      - name: Put the checkout's token where the action replaces it
+        run: |
+          conditions=$(git config --local --name-only --get-regexp '^includeif\.gitdir:' | sort -u || true)
+          credentials=""
+          while IFS= read -r key; do
+            [[ -n $key ]] || continue
+            path=$(git config --local --get "$key" || true)
+            if [[ $path == */git-credentials-*.config && -f $path ]]; then credentials=$path; fi
+          done <<< "$conditions"
+          if [[ -z $credentials ]]; then
+            echo "::warning::Found no token from actions/checkout, so Claude may push as github-actions[bot]"
+            exit 0
+          fi
+          # An earlier run's, in a self-hosted runner's checkout.
+          git config --local --unset-all include.path '/git-credentials-.*\.config$' || true
+          git config --local --add include.path "$credentials"
+          # Not in both: git would send the header twice, which GitHub refuses.
+          while IFS= read -r key; do
+            if [[ $(git config --local --get "$key") == */git-credentials-*.config ]]; then
+              git config --local --unset-all "$key"
+            fi
+          done <<< "$conditions"
+
       - name: Prepare the agent's instructions
         env:
           AGENTS_REF: ${{ inputs.agents-ref }}
