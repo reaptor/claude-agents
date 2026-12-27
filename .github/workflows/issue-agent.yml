@@ -129,6 +129,11 @@ jobs:
           branch_name_template: "{{prefix}}issue-{{entityNumber}}"
           allowed_bots: ${{ inputs.allowed-bots }}
           include_comments_by_actor: ${{ inputs.include-comments-by-actor }}
+          # The action denies npm, node, dotnet and the like on pull requests by authors without
+          # write access, and counts every bot as one. Claude's own need them for the checks. Their
+          # branches are in this repository (the action skips forks), so only people and apps with
+          # write access can have put code there. Everyone else's pull requests stay restricted.
+          restrict_untrusted_prs: ${{ (github.event.issue.user.login || github.event.pull_request.user.login) == 'claude[bot]' && 'false' || 'true' }}
           claude_args: >-
             --model ${{ inputs.model }}
             --effort ${{ inputs.effort }}

@@ -1,0 +1,5 @@
+paths:
+  .github/workflows/issue-agent.yml:
+    ignore:
+      # Newer than the list of the action's inputs in actionlint 1.7.12. Remove when it knows it.
+      - 'input "restrict_untrusted_prs" is not defined in action "anthropics/claude-code-action@v1"'
