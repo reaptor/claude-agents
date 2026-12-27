@@ -50,6 +50,11 @@ workflows from outside contributors (Settings → Actions → General).
 - Only people with write access can start a run (the action checks it); comments by bots,
   Claude's own included, never start one. On public repositories set
   `include-comments-by-actor` so other people's comments never reach the prompt.
+- On pull requests by authors without write access, and by bots, the agent can't run commands
+  that run the checkout's code (`npm`, `node`, `dotnet`, shells; the action's
+  `restrict_untrusted_prs`). Claude's own (`claude[bot]`) are the exception, so that it can
+  run the checks before it pushes. The exception goes by the pull request's author, so code
+  that others push to a `claude/` branch can run too.
 - Reviews and audits only read: `--restricted --tools Read,Glob,Grep`, `dontAsk`, no `.git`.
 - Fork pull requests are never reviewed or worked on: they get no secrets, and the
   workflows check `isCrossRepository`.
