@@ -41,6 +41,17 @@ jobs:
       CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
 ```
 
+`conflicts.yml` needs a second event besides the push: the action can't run on `push`, so
+the push only finds the pull requests and starts a run of the same workflow for each.
+
+```yaml
+on:
+  push:
+    branches: [main]
+  repository_dispatch:
+    types: [claude-conflicts]
+```
+
 One-time setup per repository: install the [Claude GitHub App](https://github.com/apps/claude),
 add the `CLAUDE_CODE_OAUTH_TOKEN` secret, and on a public repository require approval for
 workflows from outside contributors (Settings → Actions → General).
