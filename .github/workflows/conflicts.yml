@@ -3,6 +3,13 @@ name: Merge conflicts
 # After a push to main: every open pull request on a `claude/` branch that now
 # conflicts with main gets an agent run (issue-agent.yml) that merges main in
 # and resolves the conflicts, or says on the PR what decision it needs.
+#
+# claude-code-action refuses to run on `push`, so there are two runs of the
+# caller's workflow, which has to listen for both events:
+#   - push                                  → find the pull requests, start a run for each
+#   - repository_dispatch, claude-conflicts → resolve the one in client_payload.pr
+# By hand, for one pull request:
+#   gh api repos/<owner>/<repo>/dispatches -f event_type=claude-conflicts -f 'client_payload[pr]=<P>'
 
 on:
   workflow_call:
@@ -34,18 +41,20 @@ on:
 
 jobs:
   find:
+    if: github.event_name != 'repository_dispatch'
     runs-on: ${{ fromJSON(inputs.runs-on) }}
     permissions:
+      contents: write # repository_dispatch
       pull-requests: read
-    outputs:
-      prs: ${{ steps.find.outputs.prs }}
     steps:
-      # GitHub computes mergeability lazily after a push: ask again while any is UNKNOWN.
-      - id: find
+      - name: Start a run for each pull request with conflicts
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
+          WORKFLOW_REF: ${{ github.workflow_ref }}
+          SHA: ${{ github.sha }}
         run: |
+          # GitHub computes mergeability lazily after a push: ask again while any is UNKNOWN.
           for _ in 1 2 3 4 5 6; do
             prs=$(gh pr list -R "$REPO" --state open --limit 100 \
               --json number,headRefName,isCrossRepository,mergeable \
@@ -53,18 +62,23 @@ jobs:
             [[ $(jq '[.[] | select(.mergeable == "UNKNOWN")] | length' <<< "$prs") == 0 ]] && break
             sleep 20
           done
-          conflicting=$(jq -c '[.[] | select(.mergeable == "CONFLICTING") | .number | tostring]' <<< "$prs")
-          echo "Conflicting: $conflicting"
-          echo "prs=$conflicting" >> "$GITHUB_OUTPUT"
+          conflicting=$(jq -r '.[] | select(.mergeable == "CONFLICTING") | .number' <<< "$prs")
+          echo "Conflicting: ${conflicting:-none}"
+          [[ -n $conflicting ]] || exit 0
+          # GitHub accepts an event nobody listens for, and then nothing would happen.
+          workflow=${WORKFLOW_REF%@*}
+          if ! gh api "repos/$REPO/contents/${workflow#"$REPO"/}?ref=$SHA" -H "Accept: application/vnd.github.raw" |
+            grep '^[^#]*claude-conflicts' >/dev/null; then
+            echo "::error::Add 'repository_dispatch: { types: [claude-conflicts] }' to 'on:' in ${workflow#"$REPO"/} (README.md in reaptor/claude-agents)"
+            exit 1
+          fi
+          for pr in $conflicting; do
+            gh api "repos/$REPO/dispatches" -f event_type=claude-conflicts -f "client_payload[pr]=$pr"
+            echo "Started a run for #$pr"
+          done
 
   resolve:
-    needs: find
-    if: needs.find.outputs.prs != '[]'
-    strategy:
-      fail-fast: false
-      max-parallel: 2
-      matrix:
-        pr: ${{ fromJSON(needs.find.outputs.prs) }}
+    if: github.event_name == 'repository_dispatch' && github.event.action == 'claude-conflicts'
     permissions:
       contents: write
       pull-requests: write
@@ -80,9 +94,11 @@ jobs:
       effort: ${{ inputs.effort }}
       include-comments-by-actor: ${{ inputs.include-comments-by-actor }}
       agents-ref: ${{ inputs.agents-ref }}
-      pr: ${{ matrix.pr }}
+      pr: ${{ github.event.client_payload.pr }}
+      # The runs are started with the workflow's own token. Only someone with write access can.
+      allowed-bots: claude,github-actions
       prompt: >-
-        Pull request #${{ matrix.pr }} conflicts with main after ${{ github.sha }} was pushed there.
+        Pull request #${{ github.event.client_payload.pr }} conflicts with main after ${{ github.sha }} was pushed there.
         Follow "Task: resolve merge conflicts" in your instructions.
     secrets:
       CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
